@@ -59,7 +59,7 @@ function makeHumanRequiredError() {
  * 本地示範模式專用離線圖形驗證碼生成器（不影響雲端模式，雲端完全由伺服器生成與驗證）
  */
 function createLocalDemoCaptcha() {
-  const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const alphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
   let code = '';
   for (let i = 0; i < 4; i++) {
     code += alphabet[Math.floor(Math.random() * alphabet.length)];

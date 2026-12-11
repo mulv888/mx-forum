@@ -217,10 +217,10 @@ body.gate-locked .fab-new-post {
   position: relative;
   flex: 1;
   height: 80px;
-  padding: 2px;
+  padding: 0;
   border-radius: 14px;
   border: 1px solid var(--border-strong);
-  background: #eef2ff;
+  background: #f1f4fc;
   cursor: pointer;
   overflow: hidden;
   display: flex;
@@ -240,7 +240,7 @@ body.gate-locked .fab-new-post {
 .gate-captcha-frame img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   display: block;
   user-select: none;
   -webkit-user-drag: none;
@@ -257,8 +257,8 @@ body.gate-locked .fab-new-post {
   font-weight: 700;
 }
 
-.gate-refresh-btn {
-  width: 44px;
+.icon-btn.gate-refresh-btn {
+  width: 48px;
   height: 80px;
   border-radius: 14px;
 }
