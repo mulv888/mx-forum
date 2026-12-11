@@ -16,6 +16,7 @@ const KEYS = {
   THEME: 'mx_forum_theme',
   LAST_POST_AT: 'mx_forum_last_post_at',
   LAST_COMMENT_AT: 'mx_forum_last_comment_at',
+  HUMAN_SESSION: 'mx_forum_human_session_v1',
 };
 
 function readJson(key, fallback) {
@@ -35,15 +36,68 @@ function writeJson(key, value) {
   }
 }
 
-/**
- * 載入 Supabase SDK（優先使用已載入的全域 UMD，否則動態載入 ESM CDN）
- */
 async function loadSupabaseCreateClient() {
   if (window.supabase && typeof window.supabase.createClient === 'function') {
     return window.supabase.createClient;
   }
   const mod = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
   return mod.createClient;
+}
+
+function isHumanRequiredError(error) {
+  const msg = String(error?.message || '');
+  return error?.code === 'P0001' || msg.includes('HUMAN_VERIFICATION_REQUIRED');
+}
+
+function makeHumanRequiredError() {
+  const err = new Error('人機驗證憑證已失效，請重新驗證');
+  err.code = 'HUMAN_VERIFICATION_REQUIRED';
+  return err;
+}
+
+/**
+ * 本地示範模式專用離線圖形驗證碼生成器（不影響雲端模式，雲端完全由伺服器生成與驗證）
+ */
+function createLocalDemoCaptcha() {
+  const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  let code = '';
+  for (let i = 0; i < 4; i++) {
+    code += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = 220;
+  canvas.height = 76;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#eef2ff';
+  ctx.fillRect(0, 0, 220, 76);
+
+  for (let i = 0; i < 5; i++) {
+    ctx.strokeStyle = `hsla(${200 + i * 25}, 60%, 55%, 0.35)`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(Math.random() * 40, Math.random() * 76);
+    ctx.bezierCurveTo(70, Math.random() * 76, 150, Math.random() * 76, 180 + Math.random() * 40, Math.random() * 76);
+    ctx.stroke();
+  }
+
+  const colors = ['#3730A3', '#1D4ED8', '#0F766E', '#6D28D9', '#BE123C'];
+  for (let i = 0; i < code.length; i++) {
+    ctx.save();
+    ctx.translate(38 + i * 48, 42 + (Math.random() * 10 - 5));
+    ctx.rotate((Math.random() * 28 - 14) * (Math.PI / 180));
+    ctx.font = '800 32px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillStyle = colors[i % colors.length];
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(code[i], 0, 0);
+    ctx.restore();
+  }
+
+  return {
+    challenge_id: `demo-cap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    imageUrl: canvas.toDataURL('image/png'),
+    _demoAnswer: code,
+  };
 }
 
 export class ForumStore {
@@ -62,6 +116,13 @@ export class ForumStore {
     this.likedComments = new Set(readJson(KEYS.LIKED_COMMENTS, []));
     this.myPostIds = new Set(readJson(KEYS.MY_POSTS, []));
     this.adminKey = null;
+
+    // 人機驗證狀態
+    const savedHuman = readJson(KEYS.HUMAN_SESSION, null);
+    this.humanToken = savedHuman?.token || '';
+    this.humanExpiresAt = savedHuman?.expires_at || null;
+    this.humanVerified = false;
+    this._demoCaptcha = null;
   }
 
   _ensureClientId() {
@@ -86,6 +147,26 @@ export class ForumStore {
     const fresh = { anonCode: generateAnonCode(), customNickname: '' };
     writeJson(KEYS.IDENTITY, fresh);
     return fresh;
+  }
+
+  saveHumanSession(token, expiresAt) {
+    this.humanToken = token;
+    this.humanExpiresAt = expiresAt;
+    this.humanVerified = Boolean(token);
+    writeJson(KEYS.HUMAN_SESSION, { token, expires_at: expiresAt });
+  }
+
+  clearHumanSession() {
+    this.humanToken = '';
+    this.humanExpiresAt = null;
+    this.humanVerified = false;
+    try {
+      localStorage.removeItem(KEYS.HUMAN_SESSION);
+    } catch {}
+  }
+
+  isHumanVerified() {
+    return Boolean(this.humanVerified && this.humanToken);
   }
 
   rerollIdentity() {
@@ -197,7 +278,8 @@ export class ForumStore {
       this.mode = 'demo';
       this.client = null;
       this._ensureDemoData();
-      return { mode: 'demo' };
+      this._checkDemoHumanSession();
+      return { mode: 'demo', humanVerified: this.humanVerified };
     }
 
     try {
@@ -206,10 +288,10 @@ export class ForumStore {
         auth: { persistSession: false, autoRefreshToken: false },
       });
 
-      // 輕量驗證資料庫連線與 posts 資料表是否已建立
-      const { error } = await client
-        .from('posts')
-        .select('id', { count: 'exact', head: true });
+      // 使用 check_human_token 同時驗證 Supabase 連線與既有通行憑證是否仍有效
+      const { data, error } = await client.rpc('check_human_token', {
+        p_human_token: this.humanToken || '',
+      });
 
       if (error) {
         throw error;
@@ -217,14 +299,108 @@ export class ForumStore {
 
       this.client = client;
       this.mode = 'cloud';
-      return { mode: 'cloud' };
+      if (data?.valid) {
+        this.humanVerified = true;
+        this.humanExpiresAt = data.expires_at || this.humanExpiresAt;
+      } else {
+        this.clearHumanSession();
+      }
+      return { mode: 'cloud', humanVerified: this.humanVerified };
     } catch (err) {
       this.mode = 'demo';
       this.client = null;
       this.connectionError = err?.message || '無法連線至 Supabase 資料庫';
       this._ensureDemoData();
-      return { mode: 'demo', error: this.connectionError };
+      this._checkDemoHumanSession();
+      return { mode: 'demo', error: this.connectionError, humanVerified: this.humanVerified };
     }
+  }
+
+  _checkDemoHumanSession() {
+    if (this.humanToken && this.humanToken.startsWith('demo_human_') && this.humanExpiresAt) {
+      if (new Date(this.humanExpiresAt).getTime() > Date.now()) {
+        this.humanVerified = true;
+        return;
+      }
+    }
+    this.clearHumanSession();
+  }
+
+  // ==================== Human Verification API ====================
+
+  async fetchHumanChallenge() {
+    if (this.mode === 'cloud' && this.supabaseUrl && this.supabaseAnonKey) {
+      const res = await fetch(`${this.supabaseUrl}/functions/v1/captcha-challenge`, {
+        method: 'GET',
+        headers: {
+          apikey: this.supabaseAnonKey,
+        },
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        throw new Error(`無法載入圖形驗證碼（HTTP ${res.status}）`);
+      }
+      const data = await res.json();
+      if (!data.challenge_id || !data.svg) {
+        throw new Error('驗證碼回傳格式異常');
+      }
+      const imageUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(data.svg)}`;
+      return {
+        challengeId: data.challenge_id,
+        imageUrl,
+      };
+    }
+
+    const local = createLocalDemoCaptcha();
+    this._demoCaptcha = {
+      id: local.challenge_id,
+      answer: local._demoAnswer,
+      attempts: 0,
+    };
+    return {
+      challengeId: local.challenge_id,
+      imageUrl: local.imageUrl,
+    };
+  }
+
+  async verifyHumanChallenge(challengeId, answer) {
+    const cleanAnswer = (answer || '').trim().toUpperCase();
+    if (!cleanAnswer) {
+      return { verified: false, reason: 'empty' };
+    }
+
+    if (this.mode === 'cloud' && this.client) {
+      const { data, error } = await this.client.rpc('verify_human_challenge', {
+        p_challenge_id: challengeId,
+        p_answer: cleanAnswer,
+      });
+      if (error) {
+        throw new Error(error.message || '驗證服務暫時異常');
+      }
+      if (data?.verified && data.token) {
+        this.saveHumanSession(data.token, data.expires_at);
+      }
+      return data;
+    }
+
+    // Demo 模式本地驗證
+    if (!this._demoCaptcha || this._demoCaptcha.id !== challengeId) {
+      return { verified: false, reason: 'expired' };
+    }
+    this._demoCaptcha.attempts += 1;
+    if (cleanAnswer === this._demoCaptcha.answer) {
+      const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+      const token = `demo_human_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      this._demoCaptcha = null;
+      this.saveHumanSession(token, expiresAt);
+      return { verified: true, token, expires_at: expiresAt };
+    }
+    const remaining = Math.max(0, 3 - this._demoCaptcha.attempts);
+    return {
+      verified: false,
+      reason: remaining === 0 ? 'too_many_attempts' : 'wrong_answer',
+      remaining_attempts: remaining,
+    };
   }
 
   async testAndSaveCloudOverride(url, anonKey) {
@@ -234,7 +410,7 @@ export class ForumStore {
       throw new Error('請輸入正確的 Supabase Project URL（例如 https://xxxxx.supabase.co）');
     }
     if (cleanKey.length < 20) {
-      throw new Error('請輸入有效的 Supabase anon public key');
+      throw new Error('請輸入有效的 Supabase Publishable / anon key');
     }
 
     const createClient = await loadSupabaseCreateClient();
@@ -242,19 +418,14 @@ export class ForumStore {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
-    const { error } = await testClient
-      .from('posts')
-      .select('id', { count: 'exact', head: true });
-
+    const { error } = await testClient.rpc('check_human_token', { p_human_token: '' });
     if (error) {
-      if (String(error.message || '').includes('does not exist') || error.code === '42P01') {
-        throw new Error('已連線到 Supabase，但找不到 posts 資料表！請先到 SQL Editor 執行建表腳本。');
-      }
-      throw new Error(`連線驗證失敗：${error.message || '請檢查 URL 與 anon key'}`);
+      throw new Error(`連線驗證失敗：${error.message || '請檢查 URL、金鑰與資料庫遷移狀態'}`);
     }
 
     writeJson(KEYS.CLOUD_OVERRIDE, { url: cleanUrl, key: cleanKey });
     this.adminKey = null;
+    this.clearHumanSession();
     await this.init();
     return true;
   }
@@ -264,6 +435,7 @@ export class ForumStore {
       localStorage.removeItem(KEYS.CLOUD_OVERRIDE);
     } catch {}
     this.adminKey = null;
+    this.clearHumanSession();
     await this.init();
   }
 
@@ -271,19 +443,24 @@ export class ForumStore {
     this.disconnectRealtime();
     if (this.mode !== 'cloud' || !this.client) return;
 
+    // 使用無敏感內容的 Broadcast 通知信號，實際資料仍全由驗證後 RPC 讀取
     this.realtimeChannel = this.client
-      .channel('mx-forum-live')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'posts' },
-        (payload) => handlers?.onPostChange?.(payload)
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'comments' },
-        (payload) => handlers?.onCommentChange?.(payload)
-      )
+      .channel('mx-forum-activity')
+      .on('broadcast', { event: 'activity' }, (msg) => {
+        handlers?.onActivity?.(msg?.payload || {});
+      })
       .subscribe();
+  }
+
+  notifyActivity(payload) {
+    if (this.mode !== 'cloud' || !this.realtimeChannel) return;
+    try {
+      this.realtimeChannel.send({
+        type: 'broadcast',
+        event: 'activity',
+        payload,
+      });
+    } catch {}
   }
 
   disconnectRealtime() {
@@ -317,17 +494,24 @@ export class ForumStore {
     return fresh;
   }
 
-  // ==================== CRUD API ====================
+  // ==================== Verified CRUD API ====================
+
+  _handleRpcError(error, fallbackMsg) {
+    if (isHumanRequiredError(error)) {
+      this.clearHumanSession();
+      throw makeHumanRequiredError();
+    }
+    const rawMsg = String(error?.message || fallbackMsg || '操作失敗');
+    throw new Error(rawMsg.replace(/^RATE_LIMITED:\s*/i, ''));
+  }
 
   async fetchPosts() {
     if (this.mode === 'cloud' && this.client) {
-      const { data, error } = await this.client
-        .from('posts')
-        .select('*')
-        .order('is_pinned', { ascending: false })
-        .order('created_at', { ascending: false })
-        .limit(200);
-      if (error) throw new Error(error.message || '讀取帖子失敗');
+      if (!this.humanToken) throw makeHumanRequiredError();
+      const { data, error } = await this.client.rpc('get_posts_verified', {
+        p_human_token: this.humanToken,
+      });
+      if (error) this._handleRpcError(error, '讀取帖子失敗');
       return data || [];
     }
 
@@ -340,13 +524,12 @@ export class ForumStore {
 
   async fetchComments(postId) {
     if (this.mode === 'cloud' && this.client) {
-      const { data, error } = await this.client
-        .from('comments')
-        .select('*')
-        .eq('post_id', postId)
-        .order('created_at', { ascending: true })
-        .limit(500);
-      if (error) throw new Error(error.message || '讀取評論失敗');
+      if (!this.humanToken) throw makeHumanRequiredError();
+      const { data, error } = await this.client.rpc('get_comments_verified', {
+        p_human_token: this.humanToken,
+        p_post_id: postId,
+      });
+      if (error) this._handleRpcError(error, '讀取評論失敗');
       return data || [];
     }
 
@@ -375,7 +558,27 @@ export class ForumStore {
       )
     ).slice(0, 5);
 
-    const payload = {
+    if (this.mode === 'cloud' && this.client) {
+      if (!this.humanToken) throw makeHumanRequiredError();
+      const { data, error } = await this.client.rpc('create_post_verified', {
+        p_human_token: this.humanToken,
+        p_category: category,
+        p_title: cleanTitle,
+        p_content: cleanContent,
+        p_author_name: author.author_name,
+        p_author_avatar_seed: author.author_avatar_seed,
+        p_tags: cleanTags,
+      });
+      if (error) this._handleRpcError(error, '發佈帖子失敗');
+      this.markMyPost(data.id);
+      this.recordActionTimestamp('post');
+      this.notifyActivity({ kind: 'post', postId: data.id });
+      return data;
+    }
+
+    const demo = this._ensureDemoData();
+    const created = {
+      id: `demo-post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       category,
       title: cleanTitle,
       content: cleanContent,
@@ -385,24 +588,6 @@ export class ForumStore {
       likes_count: 0,
       comments_count: 0,
       is_pinned: false,
-    };
-
-    if (this.mode === 'cloud' && this.client) {
-      const { data, error } = await this.client
-        .from('posts')
-        .insert(payload)
-        .select('*')
-        .single();
-      if (error) throw new Error(error.message || '發佈帖子失敗');
-      this.markMyPost(data.id);
-      this.recordActionTimestamp('post');
-      return data;
-    }
-
-    const demo = this._ensureDemoData();
-    const created = {
-      ...payload,
-      id: `demo-post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       created_at: new Date().toISOString(),
     };
     demo.posts.unshift(created);
@@ -421,7 +606,26 @@ export class ForumStore {
     const author = this.getDisplayAuthor(nickname, forcePureAnon);
     const isOp = Boolean(showAsOp && this.isMyPost(postId));
 
-    const payload = {
+    if (this.mode === 'cloud' && this.client) {
+      if (!this.humanToken) throw makeHumanRequiredError();
+      const { data, error } = await this.client.rpc('create_comment_verified', {
+        p_human_token: this.humanToken,
+        p_post_id: postId,
+        p_parent_floor: parentFloor ? Number(parentFloor) : null,
+        p_content: cleanContent,
+        p_author_name: author.author_name,
+        p_author_avatar_seed: author.author_avatar_seed,
+        p_is_op: isOp,
+      });
+      if (error) this._handleRpcError(error, '發佈回覆失敗');
+      this.recordActionTimestamp('comment');
+      this.notifyActivity({ kind: 'comment', postId });
+      return data;
+    }
+
+    const demo = this._ensureDemoData();
+    const created = {
+      id: `demo-c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       post_id: postId,
       parent_floor: parentFloor ? Number(parentFloor) : null,
       content: cleanContent,
@@ -429,23 +633,6 @@ export class ForumStore {
       author_avatar_seed: author.author_avatar_seed,
       is_op: isOp,
       likes_count: 0,
-    };
-
-    if (this.mode === 'cloud' && this.client) {
-      const { data, error } = await this.client
-        .from('comments')
-        .insert(payload)
-        .select('*')
-        .single();
-      if (error) throw new Error(error.message || '發佈回覆失敗');
-      this.recordActionTimestamp('comment');
-      return data;
-    }
-
-    const demo = this._ensureDemoData();
-    const created = {
-      ...payload,
-      id: `demo-c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       created_at: new Date().toISOString(),
     };
     demo.comments.push(created);
@@ -460,11 +647,13 @@ export class ForumStore {
 
   async togglePostLike(postId) {
     if (this.mode === 'cloud' && this.client) {
+      if (!this.humanToken) throw makeHumanRequiredError();
       const { data, error } = await this.client.rpc('toggle_post_like', {
         p_post_id: postId,
         p_client_id: this.clientId,
+        p_human_token: this.humanToken,
       });
-      if (error) throw new Error(error.message || '點讚操作失敗');
+      if (error) this._handleRpcError(error, '點讚操作失敗');
       if (data.liked) this.likedPosts.add(postId);
       else this.likedPosts.delete(postId);
       writeJson(KEYS.LIKED_POSTS, Array.from(this.likedPosts));
@@ -489,11 +678,13 @@ export class ForumStore {
 
   async toggleCommentLike(commentId) {
     if (this.mode === 'cloud' && this.client) {
+      if (!this.humanToken) throw makeHumanRequiredError();
       const { data, error } = await this.client.rpc('toggle_comment_like', {
         p_comment_id: commentId,
         p_client_id: this.clientId,
+        p_human_token: this.humanToken,
       });
-      if (error) throw new Error(error.message || '點讚操作失敗');
+      if (error) this._handleRpcError(error, '點讚操作失敗');
       if (data.liked) this.likedComments.add(commentId);
       else this.likedComments.delete(commentId);
       writeJson(KEYS.LIKED_COMMENTS, Array.from(this.likedComments));

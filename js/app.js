@@ -29,12 +29,28 @@ const state = {
   pendingImageTextareaId: null,
   confirmResolver: null,
   hasRealtimeUpdates: false,
+  captchaChallengeId: null,
+  captchaLoading: false,
+  syncTimerId: null,
 };
 
 // ==================== DOM References ====================
 const $ = (id) => document.getElementById(id);
 
 const dom = {
+  // Human Verification Gate
+  humanGate: $('humanGate'),
+  gateThemeToggleBtn: $('gateThemeToggleBtn'),
+  gateCheckingView: $('gateCheckingView'),
+  humanGateForm: $('humanGateForm'),
+  captchaImageBtn: $('captchaImageBtn'),
+  captchaImg: $('captchaImg'),
+  captchaLoadingOverlay: $('captchaLoadingOverlay'),
+  refreshCaptchaBtn: $('refreshCaptchaBtn'),
+  captchaAnswerInput: $('captchaAnswerInput'),
+  humanGateError: $('humanGateError'),
+  humanGateSubmitBtn: $('humanGateSubmitBtn'),
+
   siteName: $('siteNameEl'),
   siteTagline: $('siteTaglineEl'),
   brandHomeBtn: $('brandHomeBtn'),
@@ -539,6 +555,7 @@ async function openPostDetail(postId, updateHash = true) {
     renderFeed();
     renderSidebarWidgets();
   } catch (err) {
+    if (handleHumanError(err)) return;
     dom.commentsList.innerHTML = `<div class="comment-empty">載入評論失敗：${escapeHtml(err.message)}</div>`;
   }
 }
@@ -725,6 +742,69 @@ function insertMarkdownSyntax(textarea, type) {
   textarea.setSelectionRange(cursorStart, cursorEnd);
 }
 
+// ==================== Human Verification Gate ====================
+function setGateError(msg) {
+  if (!msg) {
+    dom.humanGateError.textContent = '';
+    dom.humanGateError.classList.add('hidden');
+    return;
+  }
+  dom.humanGateError.textContent = msg;
+  dom.humanGateError.classList.remove('hidden');
+}
+
+function shakeCaptchaInput() {
+  dom.captchaAnswerInput.classList.remove('shake');
+  void dom.captchaAnswerInput.offsetWidth;
+  dom.captchaAnswerInput.classList.add('shake');
+}
+
+async function loadHumanCaptcha() {
+  if (state.captchaLoading) return;
+  state.captchaLoading = true;
+  dom.refreshCaptchaBtn.disabled = true;
+  dom.refreshCaptchaBtn.classList.add('spinning');
+  dom.captchaLoadingOverlay.classList.remove('hidden');
+
+  try {
+    const res = await store.fetchHumanChallenge();
+    state.captchaChallengeId = res.challengeId;
+    dom.captchaImg.src = res.imageUrl;
+    dom.captchaAnswerInput.value = '';
+    dom.captchaAnswerInput.focus();
+  } catch (err) {
+    setGateError(err.message || '載入驗證碼失敗，請點擊右側重新整理');
+  } finally {
+    state.captchaLoading = false;
+    dom.refreshCaptchaBtn.disabled = false;
+    dom.refreshCaptchaBtn.classList.remove('spinning');
+    dom.captchaLoadingOverlay.classList.add('hidden');
+  }
+}
+
+function showHumanGate(noticeMsg = '') {
+  stopAutoSync();
+  document.body.classList.add('gate-locked');
+  dom.humanGate.classList.remove('hidden');
+  dom.gateCheckingView.classList.add('hidden');
+  dom.humanGateForm.classList.remove('hidden');
+  setGateError(noticeMsg);
+  loadHumanCaptcha();
+}
+
+function hideHumanGate() {
+  dom.humanGate.classList.add('hidden');
+  document.body.classList.remove('gate-locked');
+}
+
+function handleHumanError(err) {
+  if (err && err.code === 'HUMAN_VERIFICATION_REQUIRED') {
+    showHumanGate('安全通行憑證已過期（每 2 小時更新一次），請重新完成人機驗證。');
+    return true;
+  }
+  return false;
+}
+
 // ==================== Data Fetching & Realtime ====================
 async function loadPosts(silent = false) {
   if (!silent) {
@@ -737,6 +817,7 @@ async function loadPosts(silent = false) {
     state.hasRealtimeUpdates = false;
     dom.realtimeNoticeBtn.classList.add('hidden');
   } catch (err) {
+    if (handleHumanError(err)) return;
     showToast(`載入帖子失敗：${err.message}`, 'error');
   } finally {
     state.loading = false;
@@ -745,40 +826,52 @@ async function loadPosts(silent = false) {
   }
 }
 
+async function checkForNewPostsSilently() {
+  if (!store.isHumanVerified() || store.mode !== 'cloud' || document.visibilityState !== 'visible') {
+    return;
+  }
+  try {
+    const latest = await store.fetchPosts();
+    const knownIds = new Set(state.posts.map((p) => p.id));
+    const hasNew = latest.some((p) => !knownIds.has(p.id));
+    if (hasNew) {
+      state.hasRealtimeUpdates = true;
+      dom.realtimeNoticeBtn.classList.remove('hidden');
+    } else if (latest.length !== state.posts.length) {
+      state.posts = latest;
+      renderAll();
+    }
+  } catch (err) {
+    if (err?.code === 'HUMAN_VERIFICATION_REQUIRED') {
+      handleHumanError(err);
+    }
+  }
+}
+
+function startAutoSync() {
+  stopAutoSync();
+  if (store.mode !== 'cloud') return;
+  state.syncTimerId = window.setInterval(checkForNewPostsSilently, 20000);
+}
+
+function stopAutoSync() {
+  if (state.syncTimerId) {
+    clearInterval(state.syncTimerId);
+    state.syncTimerId = null;
+  }
+}
+
 function setupRealtime() {
   store.subscribeRealtime({
-    onPostChange: (payload) => {
-      if (payload.eventType === 'INSERT' && payload.new) {
-        const exists = state.posts.some((p) => p.id === payload.new.id);
-        if (!exists) {
-          state.hasRealtimeUpdates = true;
-          dom.realtimeNoticeBtn.classList.remove('hidden');
-        }
-      } else if (payload.eventType === 'UPDATE' && payload.new) {
-        const idx = state.posts.findIndex((p) => p.id === payload.new.id);
-        if (idx !== -1) {
-          state.posts[idx] = { ...state.posts[idx], ...payload.new };
-          renderFeed();
-          renderSidebarWidgets();
-          if (state.activePostId === payload.new.id) {
-            renderDetailArticle(state.posts[idx]);
-          }
-        }
-      } else if (payload.eventType === 'DELETE' && payload.old) {
-        state.posts = state.posts.filter((p) => p.id !== payload.old.id);
-        renderAll();
-        if (state.activePostId === payload.old.id) {
-          closeModal(dom.postDetailModal);
-          showToast('該帖子已被管理員刪除', 'info');
-        }
-      }
-    },
-    onCommentChange: async (payload) => {
-      const affectedPostId = payload.new?.post_id || payload.old?.post_id;
-      if (affectedPostId && state.activePostId === affectedPostId) {
+    onActivity: async (payload) => {
+      if (!store.isHumanVerified()) return;
+      if (payload.kind === 'post') {
+        state.hasRealtimeUpdates = true;
+        dom.realtimeNoticeBtn.classList.remove('hidden');
+      } else if (payload.kind === 'comment' && payload.postId && state.activePostId === payload.postId) {
         try {
-          state.activeComments = await store.fetchComments(affectedPostId);
-          const post = state.posts.find((p) => p.id === affectedPostId);
+          state.activeComments = await store.fetchComments(payload.postId);
+          const post = state.posts.find((p) => p.id === payload.postId);
           if (post) post.comments_count = state.activeComments.length;
           renderDetailComments();
           renderFeed();
@@ -847,14 +940,83 @@ function bindEvents() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
 
-  // 主題切換
-  dom.themeToggleBtn.addEventListener('click', () => {
+  // 主題切換（主頁與人機驗證頁共用）
+  const toggleTheme = () => {
     const current = document.documentElement.getAttribute('data-theme') || 'light';
     const next = current === 'dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', next);
     try {
       localStorage.setItem('mx_forum_theme', next);
     } catch {}
+  };
+  dom.themeToggleBtn.addEventListener('click', toggleTheme);
+  if (dom.gateThemeToggleBtn) dom.gateThemeToggleBtn.addEventListener('click', toggleTheme);
+
+  // 人機驗證門禁事件
+  const handleRefreshCaptcha = () => {
+    setGateError('');
+    loadHumanCaptcha();
+  };
+  dom.refreshCaptchaBtn.addEventListener('click', handleRefreshCaptcha);
+  dom.captchaImageBtn.addEventListener('click', handleRefreshCaptcha);
+
+  dom.captchaAnswerInput.addEventListener('input', () => {
+    dom.captchaAnswerInput.value = dom.captchaAnswerInput.value
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 4);
+    if (dom.captchaAnswerInput.value.length > 0) {
+      setGateError('');
+    }
+  });
+
+  dom.humanGateForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const answer = dom.captchaAnswerInput.value.trim();
+    if (answer.length < 4) {
+      setGateError('請完整輸入圖中 4 位字元');
+      shakeCaptchaInput();
+      dom.captchaAnswerInput.focus();
+      return;
+    }
+
+    dom.humanGateSubmitBtn.disabled = true;
+    dom.humanGateSubmitBtn.textContent = '驗證中…';
+    setGateError('');
+    try {
+      const res = await store.verifyHumanChallenge(state.captchaChallengeId, answer);
+      if (res?.verified) {
+        hideHumanGate();
+        setupRealtime();
+        startAutoSync();
+        if (!state.posts.length) {
+          await loadPosts();
+          handleHashRoute();
+        } else {
+          renderAll();
+        }
+        showToast('人機驗證通過，歡迎來到 MX論壇！', 'success');
+      } else {
+        shakeCaptchaInput();
+        const reason = res?.reason || 'wrong_answer';
+        if (reason === 'wrong_answer' && Number(res?.remaining_attempts) > 0) {
+          setGateError(`驗證碼不正確，還剩 ${res.remaining_attempts} 次機會`);
+          dom.captchaAnswerInput.select();
+        } else if (reason === 'too_many_attempts') {
+          setGateError('嘗試次數已滿，已為你更換新驗證碼');
+          await loadHumanCaptcha();
+        } else {
+          setGateError('驗證碼已失效，已為你更換新驗證碼，請重新輸入');
+          await loadHumanCaptcha();
+        }
+      }
+    } catch (err) {
+      setGateError(err.message || '驗證失敗，請重試');
+      shakeCaptchaInput();
+    } finally {
+      dom.humanGateSubmitBtn.disabled = false;
+      dom.humanGateSubmitBtn.textContent = '驗證並進入 MX論壇';
+    }
   });
 
   // 搜尋
@@ -1051,6 +1213,7 @@ function bindEvents() {
       showToast('帖子已成功發佈！', 'success');
       openPostDetail(created.id);
     } catch (err) {
+      if (handleHumanError(err)) return;
       showToast(err.message || '發佈失敗', 'error');
     } finally {
       dom.submitPostBtn.disabled = false;
@@ -1194,6 +1357,7 @@ function bindEvents() {
       renderSidebarWidgets();
       showToast('回覆已送出', 'success');
     } catch (err) {
+      if (handleHumanError(err)) return;
       showToast(err.message || '回覆失敗', 'error');
     } finally {
       dom.submitCommentBtn.disabled = false;
@@ -1347,9 +1511,8 @@ function bindEvents() {
     dom.testConnectBtn.textContent = '驗證連線中…';
     try {
       await store.testAndSaveCloudOverride(dom.setupUrlInput.value, dom.setupAnonKeyInput.value);
-      setupRealtime();
-      await loadPosts();
-      openSetupModal();
+      closeModal(dom.setupModal);
+      showHumanGate('已連線至雲端資料庫，請完成一次人機驗證以載入帖子。');
       showToast('已成功連線至 Supabase 雲端資料庫！', 'success');
     } catch (err) {
       showToast(err.message || '連線失敗', 'error');
@@ -1361,8 +1524,8 @@ function bindEvents() {
 
   dom.disconnectOverrideBtn.addEventListener('click', async () => {
     await store.clearCloudOverride();
-    await loadPosts();
-    openSetupModal();
+    closeModal(dom.setupModal);
+    showHumanGate('已切回本地示範模式，請完成人機驗證繼續。');
     showToast('已切回本地示範模式', 'info');
   });
 
@@ -1374,6 +1537,7 @@ function bindEvents() {
 
   // 全域快捷鍵
   document.addEventListener('keydown', (e) => {
+    if (document.body.classList.contains('gate-locked')) return;
     if (e.key === 'Escape') {
       if (!dom.imageLightbox.classList.contains('hidden')) {
         closeLightbox();
@@ -1430,6 +1594,7 @@ async function handleTogglePostLike(postId) {
       }
     }
   } catch (err) {
+    if (handleHumanError(err)) return;
     showToast(err.message || '點讚失敗', 'error');
   }
 }
@@ -1443,6 +1608,7 @@ async function handleToggleCommentLike(commentId) {
       renderDetailComments();
     }
   } catch (err) {
+    if (handleHumanError(err)) return;
     showToast(err.message || '點讚失敗', 'error');
   }
 }
@@ -1531,9 +1697,17 @@ async function init() {
   renderAll();
 
   await store.init();
-  setupRealtime();
-  await loadPosts();
-  handleHashRoute();
+  renderConnectionStatus();
+
+  if (store.isHumanVerified()) {
+    hideHumanGate();
+    setupRealtime();
+    startAutoSync();
+    await loadPosts();
+    handleHashRoute();
+  } else {
+    showHumanGate();
+  }
 }
 
 init();
