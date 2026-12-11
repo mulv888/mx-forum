@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="MX論壇 — 專為同學打造的免登入匿名交流廣場，支援分類討論、Markdown、即時評論與點讚互動。" />
+  <title>MX論壇 · 同學們的匿名交流廣場</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%234F46E5'/%3E%3Cstop offset='100%25' stop-color='%237C3AED'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='system-ui,sans-serif' font-weight='800' font-size='28' letter-spacing='-1'%3EMX%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('mx_forum_theme');
+        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var theme = saved || (prefersDark ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <!-- 頂部導覽列 -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="#/" class="brand" id="brandHomeBtn" aria-label="返回 MX論壇首頁">
+        <span class="brand-mark" aria-hidden="true">MX</span>
+        <span class="brand-text">
+          <strong id="siteNameEl">MX論壇</strong>
+          <small id="siteTaglineEl">同學們的匿名交流廣場</small>
+        </span>
+      </a>
+
+      <div class="search-box" role="search">
+        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="search" id="searchInput" placeholder="搜尋標題、內容或標籤…（按 / 快捷鍵）" autocomplete="off" aria-label="搜尋帖子" />
+        <button type="button" class="search-clear hidden" id="searchClearBtn" aria-label="清除搜尋">✕</button>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="status-pill" id="connectionStatusBtn" title="查看連線狀態與雲端設定">
+          <span class="status-dot"></span>
+          <span class="status-label">載入中…</span>
+        </button>
+
+        <button type="button" class="icon-btn" id="themeToggleBtn" title="切換深色／淺色主題" aria-label="切換深色或淺色主題">
+          <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+
+        <button type="button" class="icon-btn" id="adminToggleBtn" title="管理員模式" aria-label="管理員模式">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        </button>
+
+        <button type="button" class="btn btn-primary new-post-btn" id="openNewPostBtn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span>發表新帖</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 示範模式提醒橫幅（連線至 Supabase 後自動隱藏） -->
+  <div class="demo-banner hidden" id="demoBanner">
+    <div class="demo-banner-inner">
+      <div class="demo-banner-text">
+        <span class="demo-badge">本地預覽模式</span>
+        <span id="demoBannerMsg">目前帖子僅保存在你的瀏覽器本機；完成 2 分鐘免費 Supabase 雲端配置後，全班同學即可跨裝置實時匿名交流。</span>
+      </div>
+      <button type="button" class="btn btn-sm btn-banner" id="openSetupFromBannerBtn">立即設定雲端同步 →</button>
+    </div>
+  </div>
+
+  <!-- 主體三欄佈局 -->
+  <div class="app-shell">
+    <!-- 左側欄：板塊導覽 + 匿名身份卡 -->
+    <aside class="sidebar-left" aria-label="論壇板塊與匿名身份">
+      <section class="panel nav-panel">
+        <div class="panel-title">討論板塊</div>
+        <nav class="category-nav" id="categoryNav"></nav>
+      </section>
+
+      <section class="panel identity-panel">
+        <div class="panel-title-row">
+          <span class="panel-title">你的匿名身份</span>
+          <button type="button" class="text-btn" id="rerollIdentityBtn" title="隨機更換新的匿名編號">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            換個馬甲
+          </button>
+        </div>
+        <div class="identity-card" id="identityCard"></div>
+        <div class="identity-nick-row">
+          <input type="text" id="defaultNicknameInput" maxlength="24" placeholder="選填：設定常用臨時暱稱" aria-label="設定常用臨時暱稱" />
+        </div>
+        <p class="identity-hint">免註冊登入即可發帖與回覆；發帖時也可勾選「本次完全匿名」使用一次性編號。</p>
+      </section>
+    </aside>
+
+    <!-- 中央主內容流 -->
+    <main class="feed-main">
+      <!-- 行動版板塊橫向捲動條 -->
+      <div class="mobile-categories" id="mobileCategoryNav" aria-label="行動版板塊切換"></div>
+
+      <!-- 行動版匿名身份條 -->
+      <div class="mobile-identity-bar" id="mobileIdentityBar">
+        <div class="mobile-identity-info" id="mobileIdentityInfo"></div>
+        <button type="button" class="text-btn" id="mobileRerollBtn">換個馬甲</button>
+      </div>
+
+      <!-- 排序與篩選列 -->
+      <div class="feed-toolbar">
+        <div class="feed-heading">
+          <h1 id="currentCategoryTitle">全部帖子</h1>
+          <span class="feed-count" id="feedCountBadge">0 篇</span>
+        </div>
+
+        <div class="feed-controls">
+          <div class="sort-tabs" id="sortTabs" role="tablist" aria-label="帖子排序方式"></div>
+          <button type="button" class="icon-btn btn-refresh" id="refreshFeedBtn" title="重新整理帖子列表" aria-label="重新整理">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 篩選標籤提示條 -->
+      <div class="active-filter-bar hidden" id="activeFilterBar">
+        <span id="activeFilterText"></span>
+        <button type="button" class="text-btn" id="clearFiltersBtn">清除篩選</button>
+      </div>
+
+      <!-- 實時更新通知條 -->
+      <button type="button" class="realtime-pill hidden" id="realtimeNoticeBtn">
+        <span class="pulse-dot"></span>
+        <span id="realtimeNoticeText">有同學發佈了新動態，點擊立即刷新</span>
+      </button>
+
+      <!-- 帖子卡片列表 -->
+      <div class="posts-list" id="postsList" aria-live="polite"></div>
+    </main>
+
+    <!-- 右側欄：數據統計、熱門帖、社群公約 -->
+    <aside class="sidebar-right" aria-label="論壇資訊與熱門討論">
+      <section class="panel stats-panel">
+        <div class="panel-title">論壇概況</div>
+        <div class="stats-grid" id="statsGrid">
+          <div class="stat-item"><strong id="statPosts">0</strong><span>總帖子</span></div>
+          <div class="stat-item"><strong id="statComments">0</strong><span>總回覆</span></div>
+          <div class="stat-item"><strong id="statToday">0</strong><span>今日新增</span></div>
+        </div>
+      </section>
+
+      <section class="panel hot-panel">
+        <div class="panel-title">熱門話題</div>
+        <div class="hot-list" id="hotPostsList"></div>
+      </section>
+
+      <section class="panel rules-panel">
+        <div class="panel-title">MX論壇公約</div>
+        <ul class="rules-list">
+          <li><strong>友善交流</strong>：尊重不同觀點，拒絕人身攻擊與網絡欺凌。</li>
+          <li><strong>保護私隱</strong>：切勿未經同意公開同學真實姓名、照片或聯絡方式。</li>
+          <li><strong>善用分類</strong>：選擇合適板塊與標籤，讓問題更快獲得回覆。</li>
+          <li><strong>合規內容</strong>：禁止廣告洗版、釣魚連結及任何違法內容。</li>
+        </ul>
+      </section>
+
+      <footer class="sidebar-footer">
+        <button type="button" class="text-btn" id="footerSetupBtn">雲端同步設定指南</button>
+        <span>·</span>
+        <a href="https://github.com/mulv888/mx-forum" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </footer>
+    </aside>
+  </div>
+
+  <!-- 行動版懸浮發帖按鈕 -->
+  <button type="button" class="fab-new-post" id="fabNewPostBtn" aria-label="發表新帖">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+  </button>
+
+  <!-- ==================== Modal 1：發表新帖 ==================== -->
+  <div class="modal-backdrop hidden" id="newPostModal" role="dialog" aria-modal="true" aria-labelledby="newPostModalTitle">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="newPostModalTitle">發表新帖</h2>
+          <p class="modal-subtitle">免登入匿名發佈，支援基本 Markdown 與圖片連結</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="newPostModal" aria-label="關閉">✕</button>
+      </div>
+
+      <form id="newPostForm" class="modal-body">
+        <div class="form-group">
+          <label>選擇板塊</label>
+          <div class="category-picker" id="postCategoryPicker"></div>
+        </div>
+
+        <div class="form-group">
+          <div class="label-row">
+            <label for="postTitleInput">帖子標題 <span class="required">*</span></label>
+            <span class="char-counter" id="postTitleCounter">0 / 120</span>
+          </div>
+          <input type="text" id="postTitleInput" maxlength="120" required placeholder="用一句話概括你想分享或發問的主題…" />
+        </div>
+
+        <div class="form-group">
+          <div class="editor-header">
+            <div class="editor-tabs">
+              <button type="button" class="editor-tab active" data-editor-tab="write" data-target="post">編輯內容</button>
+              <button type="button" class="editor-tab" data-editor-tab="preview" data-target="post">即時預覽</button>
+            </div>
+            <div class="md-toolbar" data-toolbar-for="postContentInput">
+              <button type="button" data-md="bold" title="粗體"><strong>B</strong></button>
+              <button type="button" data-md="italic" title="斜體"><em>I</em></button>
+              <button type="button" data-md="heading" title="小標題">H</button>
+              <button type="button" data-md="quote" title="引用">”</button>
+              <button type="button" data-md="list" title="清單">•</button>
+              <button type="button" data-md="code" title="程式碼">&lt;/&gt;</button>
+              <button type="button" data-md="image" title="插入圖片連結">圖</button>
+            </div>
+          </div>
+          <textarea id="postContentInput" rows="6" maxlength="10000" required placeholder="寫下你的想法、問題或筆記內容…&#10;&#10;小技巧：&#10;- 使用 **粗體**、`程式碼`、> 引用&#10;- 貼入圖片連結：![圖片說明](https://example.com/photo.jpg)"></textarea>
+          <div class="md-preview-box markdown-body hidden" id="postContentPreview"></div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="postTagsInput">標籤（選填，以逗號或空格分隔，最多 5 個）</label>
+            <input type="text" id="postTagsInput" maxlength="80" placeholder="例如：數學, 筆記, 求助" />
+          </div>
+          <div class="form-group">
+            <label for="postNicknameInput">臨時暱稱（留空則顯示你的匿名代號）</label>
+            <input type="text" id="postNicknameInput" maxlength="24" placeholder="留空將自動使用匿名代號" />
+          </div>
+        </div>
+
+        <div class="form-options-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="postPureAnonCheckbox" />
+            <span>本次完全匿名（使用一次性隨機編號，不與我的預設匿名代號關聯）</span>
+          </label>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="newPostModal">取消</button>
+          <button type="submit" class="btn btn-primary" id="submitPostBtn">發佈帖子</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 2：帖子詳情與評論 ==================== -->
+  <div class="modal-backdrop hidden" id="postDetailModal" role="dialog" aria-modal="true" aria-labelledby="detailPostTitle">
+    <div class="modal modal-xl">
+      <div class="modal-header detail-header">
+        <div class="detail-header-meta" id="detailHeaderMeta"></div>
+        <div class="detail-header-actions">
+          <button type="button" class="icon-btn" id="detailShareBtn" title="複製帖子分享連結" aria-label="複製連結">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          </button>
+          <button type="button" class="icon-btn modal-close" data-close-modal="postDetailModal" aria-label="關閉">✕</button>
+        </div>
+      </div>
+
+      <div class="modal-body detail-body">
+        <article class="detail-article" id="detailArticle"></article>
+
+        <section class="comments-section">
+          <div class="comments-header">
+            <h3 id="commentsHeading">全部回覆（0）</h3>
+          </div>
+
+          <div class="comments-list" id="commentsList"></div>
+
+          <form id="commentForm" class="comment-composer">
+            <div class="reply-target-banner hidden" id="replyTargetBanner">
+              <span id="replyTargetText"></span>
+              <button type="button" class="text-btn" id="clearReplyTargetBtn">取消回覆該樓層</button>
+            </div>
+
+            <div class="editor-header">
+              <div class="editor-tabs">
+                <button type="button" class="editor-tab active" data-editor-tab="write" data-target="comment">撰寫回覆</button>
+                <button type="button" class="editor-tab" data-editor-tab="preview" data-target="comment">預覽</button>
+              </div>
+              <div class="md-toolbar" data-toolbar-for="commentContentInput">
+                <button type="button" data-md="bold" title="粗體"><strong>B</strong></button>
+                <button type="button" data-md="italic" title="斜體"><em>I</em></button>
+                <button type="button" data-md="quote" title="引用">”</button>
+                <button type="button" data-md="code" title="程式碼">&lt;/&gt;</button>
+                <button type="button" data-md="image" title="插入圖片連結">圖</button>
+              </div>
+            </div>
+
+            <textarea id="commentContentInput" rows="3" maxlength="4000" required placeholder="友善發表你的看法或解答…（支援 Markdown，按 Cmd/Ctrl + Enter 快速送出）"></textarea>
+            <div class="md-preview-box markdown-body hidden" id="commentContentPreview"></div>
+
+            <div class="comment-composer-footer">
+              <div class="comment-identity-controls">
+                <input type="text" id="commentNicknameInput" maxlength="24" placeholder="匿名代號（可自訂暱稱）" />
+                <label class="checkbox-label compact">
+                  <input type="checkbox" id="commentPureAnonCheckbox" />
+                  <span>本次完全匿名</span>
+                </label>
+                <label class="checkbox-label compact hidden" id="commentOpLabel">
+                  <input type="checkbox" id="commentOpCheckbox" checked />
+                  <span>標記為樓主</span>
+                </label>
+              </div>
+              <button type="submit" class="btn btn-primary" id="submitCommentBtn">送出回覆</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 3：管理員模式 ==================== -->
+  <div class="modal-backdrop hidden" id="adminModal" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <div>
+          <h2 id="adminModalTitle">管理員模式</h2>
+          <p class="modal-subtitle" id="adminModalSubtitle">驗證後可置頂公告、刪除不當帖子或評論</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="adminModal" aria-label="關閉">✕</button>
+      </div>
+
+      <div class="modal-body" id="adminModalBody">
+        <form id="adminUnlockForm">
+          <div class="form-group">
+            <label for="adminKeyInput">管理員密鑰</label>
+            <input type="password" id="adminKeyInput" required placeholder="請輸入管理員密鑰…" autocomplete="off" />
+            <p class="field-help" id="adminKeyHelp"></p>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-ghost" data-close-modal="adminModal">取消</button>
+            <button type="submit" class="btn btn-primary" id="adminUnlockBtn">解鎖管理權限</button>
+          </div>
+        </form>
+
+        <div id="adminUnlockedView" class="hidden">
+          <div class="admin-active-box">
+            <strong>管理員權限已啟用</strong>
+            <p>現在你可以在任何帖子與評論上直接操作「置頂／取消置頂」或「刪除」。重新整理頁面後會自動鎖定以保安全。</p>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-ghost" data-close-modal="adminModal">繼續瀏覽</button>
+            <button type="button" class="btn btn-danger" id="adminLockBtn">退出管理員模式</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 4：Supabase 雲端同步設定精靈 ==================== -->
+  <div class="modal-backdrop hidden" id="setupModal" role="dialog" aria-modal="true" aria-labelledby="setupModalTitle">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="setupModalTitle">雲端實時同步設定（Supabase 免費方案）</h2>
+          <p class="modal-subtitle">只需約 2 分鐘，即可讓全班同學在各自手機／電腦上匿名互動</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="setupModal" aria-label="關閉">✕</button>
+      </div>
+
+      <div class="modal-body setup-body">
+        <div class="setup-status-box" id="setupStatusBox"></div>
+
+        <ol class="setup-steps">
+          <li>
+            <div class="step-head">
+              <strong>步驟 1：建立免費 Supabase 專案</strong>
+              <a class="btn btn-sm btn-ghost" href="https://supabase.com/dashboard/projects" target="_blank" rel="noopener noreferrer">前往 Supabase ↗</a>
+            </div>
+            <p>使用 GitHub 帳號登入 Supabase，點 <code>New project</code> 建立一個免費專案（免綁信用卡，地區推薦選 <code>Singapore</code> 或 <code>Northeast Asia (Tokyo)</code> 速度最快）。</p>
+          </li>
+
+          <li>
+            <div class="step-head">
+              <strong>步驟 2：一鍵複製並執行建表 SQL</strong>
+              <button type="button" class="btn btn-sm btn-primary" id="copySqlBtn">複製完整 SQL</button>
+            </div>
+            <p>先在下方設定你專屬的「管理員密鑰」（會以 bcrypt 加密儲存在資料庫中，原始碼中完全不可見），再複製 SQL 貼到 Supabase 左側 <code>SQL Editor → New query</code> 按 <strong>Run</strong>。</p>
+            <div class="setup-inline-field">
+              <label for="setupAdminKeyInput">自訂管理員密鑰：</label>
+              <input type="text" id="setupAdminKeyInput" value="mx-admin-2026" maxlength="64" placeholder="輸入你想設定的管理員密鑰" />
+            </div>
+          </li>
+
+          <li>
+            <div class="step-head">
+              <strong>步驟 3：填入專案憑證並測試連線</strong>
+            </div>
+            <p>在 Supabase 左側 <code>Project Settings → API</code> 複製 <strong>Project URL</strong> 與 <strong>anon public</strong> 金鑰（可放心公開於前端，所有寫入與管理均已受 RLS 安全策略保護）。</p>
+            <form id="cloudConnectForm" class="setup-connect-form">
+              <div class="form-group">
+                <label for="setupUrlInput">Supabase Project URL</label>
+                <input type="url" id="setupUrlInput" placeholder="https://xxxxxxxxxxxx.supabase.co" required />
+              </div>
+              <div class="form-group">
+                <label for="setupAnonKeyInput">Supabase anon public Key</label>
+                <input type="text" id="setupAnonKeyInput" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..." required />
+              </div>
+              <div class="setup-connect-actions">
+                <button type="submit" class="btn btn-primary" id="testConnectBtn">測試並立即切換至雲端模式</button>
+                <button type="button" class="btn btn-ghost hidden" id="disconnectOverrideBtn">恢復本地示範模式</button>
+              </div>
+            </form>
+          </li>
+
+          <li>
+            <div class="step-head">
+              <strong>步驟 4：寫入 GitHub 的 <code>config.js</code> 讓所有同學自動連線</strong>
+              <div class="step-head-actions">
+                <button type="button" class="btn btn-sm btn-ghost" id="copyConfigBtn">複製 config.js</button>
+                <a class="btn btn-sm btn-ghost" href="https://github.com/mulv888/mx-forum/edit/main/config.js" target="_blank" rel="noopener noreferrer">直接編輯 GitHub ↗</a>
+              </div>
+            </div>
+            <p>把下方內容貼到倉庫中的 <code>config.js</code> 並 Commit，約 30 秒後所有打開 <code>mulv888.github.io/mx-forum/</code> 的同學都會自動連上你的雲端論壇！</p>
+            <pre class="setup-code-preview" id="configSnippetPreview"></pre>
+          </li>
+        </ol>
+
+        <div class="setup-demo-tools" id="setupDemoTools">
+          <span>仍在測試本地示範模式？</span>
+          <button type="button" class="text-btn" id="resetDemoBtn">重置示範帖子</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 5：確認對話框 ==================== -->
+  <div class="modal-backdrop hidden" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="modal modal-xs">
+      <div class="modal-header">
+        <h2 id="confirmModalTitle">確認操作</h2>
+        <button type="button" class="icon-btn modal-close" data-close-modal="confirmModal" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirmModalMessage" class="confirm-message"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="confirmCancelBtn">取消</button>
+          <button type="button" class="btn btn-danger" id="confirmOkBtn">確認刪除</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 6：插入圖片連結 ==================== -->
+  <div class="modal-backdrop hidden" id="imageInsertModal" role="dialog" aria-modal="true" aria-labelledby="imageInsertTitle">
+    <div class="modal modal-xs">
+      <div class="modal-header">
+        <h2 id="imageInsertTitle">插入圖片連結</h2>
+        <button type="button" class="icon-btn modal-close" data-close-modal="imageInsertModal" aria-label="關閉">✕</button>
+      </div>
+      <form id="imageInsertForm" class="modal-body">
+        <div class="form-group">
+          <label for="imageUrlInput">圖片網址（需以 https:// 或 http:// 開頭）</label>
+          <input type="url" id="imageUrlInput" required placeholder="https://example.com/image.png" />
+        </div>
+        <div class="form-group">
+          <label for="imageAltInput">圖片說明（選填）</label>
+          <input type="text" id="imageAltInput" maxlength="60" placeholder="例如：數學筆記截圖" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="imageInsertModal">取消</button>
+          <button type="submit" class="btn btn-primary">插入</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 圖片燈箱 ==================== -->
+  <div class="lightbox hidden" id="imageLightbox" role="dialog" aria-modal="true" aria-label="檢視原圖">
+    <button type="button" class="lightbox-close" id="lightboxCloseBtn" aria-label="關閉圖片預覽">✕</button>
+    <img id="lightboxImg" src="" alt="原圖預覽" referrerpolicy="no-referrer" />
+  </div>
+
+  <!-- 輕提示容器 -->
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script src="./config.js"></script>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
