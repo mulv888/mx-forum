@@ -57,7 +57,7 @@ window.MX_FORUM_CONFIG = {
 在 Supabase 的 **SQL Editor** 執行以下指令即可隨時更新密鑰：
 
 ```sql
-UPDATE public.forum_settings
+UPDATE private.forum_settings
 SET value = extensions.crypt('你的新管理員密鑰', extensions.gen_salt('bf')),
     updated_at = now()
 WHERE key = 'admin_key_hash';
